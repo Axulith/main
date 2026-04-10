@@ -1,0 +1,105 @@
+services:
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+      target: deps
+    command: sh -c "if [ ! -d node_modules/.pnpm ]; then pnpm install --no-frozen-lockfile --config.confirmModulesPurge=false && pnpm approve-builds --all && pnpm rebuild; fi && pnpm run start:dev"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      CHOKIDAR_USEPOLLING: "true"
+      AUTH_SERVICE_GRPC_URL: auth-service:50051
+      USER_SERVICE_GRPC_URL: user-service:50052
+      COMMERCE_SERVICE_GRPC_URL: commerce-service:50053
+    volumes:
+      - ./gateway:/app
+      - gateway_node_modules:/app/node_modules
+
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+      target: deps
+    command: sh -c "if [ ! -d node_modules/.pnpm ]; then pnpm install --no-frozen-lockfile --config.confirmModulesPurge=false && pnpm approve-builds --all && pnpm rebuild; fi && pnpm run start:dev"
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      AUTH_GRPC_URL: 0.0.0.0:50051
+      DATABASE_URL: ${AUTH_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/auth_service?schema=public}
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./auth-service:/app
+      - auth_service_node_modules:/app/node_modules
+
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+      target: deps
+    command: sh -c "if [ ! -d node_modules/.pnpm ]; then pnpm install --no-frozen-lockfile --config.confirmModulesPurge=false && pnpm approve-builds --all && pnpm rebuild; fi && pnpm run start:dev"
+    environment:
+      NODE_ENV: development
+      PORT: 3002
+      USER_GRPC_URL: 0.0.0.0:50052
+      DATABASE_URL: ${USER_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/user_service?schema=public}
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./user-service:/app
+      - user_service_node_modules:/app/node_modules
+
+  commerce-service:
+    build:
+      context: ./commerce-service
+      dockerfile: Dockerfile
+      target: deps
+    command: sh -c "if [ ! -d node_modules/.pnpm ]; then pnpm install --no-frozen-lockfile --config.confirmModulesPurge=false && pnpm approve-builds --all && pnpm rebuild; fi && if [ ! -f node_modules/.prisma/client/index.js ]; then pnpm run prisma:generate; fi && pnpm run start:dev"
+    environment:
+      NODE_ENV: development
+      PORT: 3003
+      COMMERCE_GRPC_URL: 0.0.0.0:50053
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/commerce_service?schema=public
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./commerce-service:/app
+      - commerce_service_node_modules:/app/node_modules
+
+  order-service:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+      target: deps
+    command: sh -c "if [ ! -d node_modules/.pnpm ]; then pnpm install --no-frozen-lockfile --config.confirmModulesPurge=false && pnpm approve-builds --all && pnpm rebuild; fi && if [ ! -f node_modules/.prisma/client/index.js ]; then pnpm run prisma:generate; fi && pnpm run start:dev"
+    environment:
+      NODE_ENV: development
+      PORT: 3004
+      ORDER_GRPC_URL: 0.0.0.0:50054
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/order_service?schema=public
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./order-service:/app
+      - order_service_node_modules:/app/node_modules
+
+  payment-service:
+    build:
+      context: ./payment-service
+      dockerfile: Dockerfile
+      target: deps
+    command: sh -c "if [ ! -d node_modules/.pnpm ]; then pnpm install --no-frozen-lockfile --config.confirmModulesPurge=false && pnpm approve-builds --all && pnpm rebuild; fi && if [ ! -f node_modules/.prisma/client/index.js ]; then pnpm run prisma:generate; fi && pnpm run start:dev"
+    environment:
+      NODE_ENV: development
+      PORT: 3005
+      PAYMENT_GRPC_URL: 0.0.0.0:50055
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/payment_service?schema=public
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./payment-service:/app
+      - payment_service_node_modules:/app/node_modules
+
+volumes:
+  gateway_node_modules:
+  auth_service_node_modules:
+  user_service_node_modules:
+  commerce_service_node_modules:
+  order_service_node_modules:
+  payment_service_node_modules:

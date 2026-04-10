@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axulith.events.v1.platform-event-envelope",
+  "title": "PlatformEventEnvelope",
+  "description": "JSON payload published to the platform events subject. Producers must set visibility: private for service-only fan-out, or public to allow the gateway to forward to the matching SSE client (recipientSubject = JWT subject).",
+  "type": "object",
+  "required": ["visibility", "service", "level", "title", "description", "eventType"],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "const": 1,
+      "description": "Envelope version"
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["public", "private"]
+    },
+    "service": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Name of the emitting microservice (e.g. auth-service, user-service, gateway)"
+    },
+    "level": {
+      "type": "string",
+      "enum": ["info", "success", "warning", "error"],
+      "description": "Notification severity/type"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Short notification title"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable notification description"
+    },
+    "recipientSubject": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Required when visibility is public; must match the authenticated subject (e.g. JWT sub)"
+    },
+    "eventType": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$",
+      "description": "Business event name: domain.fact (e.g. user.profile.updated)"
+    },
+    "payload": {
+      "description": "Optional JSON-serializable payload forwarded to the client for public events"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "visibility": { "const": "public" } },
+        "required": ["visibility"]
+      },
+      "then": { "required": ["recipientSubject"] }
+    }
+  ]
+}

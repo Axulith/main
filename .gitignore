@@ -1,0 +1,14 @@
+# Workspace root — ignore local artifacts and secrets
+.env
+!.env.example
+**/node_modules/
+**/dist/
+**/.DS_Store
+**/.pnpm-store/
+#Services
+auth-service/
+user-service/
+gateway/
+order-service/
+payment-service/
+commerce-service/

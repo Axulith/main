@@ -1,0 +1,389 @@
+name: axulith
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    volumes:
+      - redis_data:/data
+    command: redis-server --save 60 1 --loglevel warning
+    networks:
+      - axulith
+
+  nats:
+    image: nats:2.10.26-alpine
+    restart: unless-stopped
+    command:
+      - "-js"
+      - "--store_dir"
+      - "/data"
+      - "-m"
+      - "8222"
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -qO- http://localhost:8222/healthz | grep -q 'ok' || exit 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    volumes:
+      - nats_data:/data
+    networks:
+      - axulith
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-axulith}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-axulith}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - axulith
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+      target: runner
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ./gateway/.env.docker
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      AUTH_SERVICE_GRPC_URL: auth-service:50051
+      USER_SERVICE_GRPC_URL: user-service:50052
+      COMMERCE_SERVICE_GRPC_URL: commerce-service:50053
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+    ports:
+      - "${GATEWAY_PORT:-3000}:3000"
+    depends_on:
+      nats:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      commerce-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - axulith
+      - shared-app-network
+
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+      target: runner
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ./auth-service/.env.docker
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      AUTH_GRPC_URL: 0.0.0.0:50051
+      DATABASE_URL: ${AUTH_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/auth_service?schema=public}
+      JWT_SECRET: ${AUTH_SERVICE_JWT_SECRET:-01234567890123456789012345678901}
+      JWT_ISSUER: ${AUTH_SERVICE_JWT_ISSUER:-axulith-auth}
+      JWT_AUDIENCE: ${AUTH_SERVICE_JWT_AUDIENCE:-axulith-platform}
+      ACCESS_TOKEN_EXPIRES_IN_SEC: ${AUTH_SERVICE_ACCESS_TOKEN_EXPIRES_IN_SEC:-900}
+      JWT_ALLOW_STATELESS_ACCESS: ${AUTH_SERVICE_JWT_ALLOW_STATELESS_ACCESS:-false}
+      SERVICE_NAME: auth-service
+      SERVICE_VERSION: ${AUTH_SERVICE_VERSION:-0.0.1}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      auth-service-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          wget -qO- http://127.0.0.1:3001/health >/dev/null || exit 1
+          node -e "require('net').createConnection({port:50051,host:'127.0.0.1'}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - axulith
+
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+      target: runner
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ./user-service/.env.docker
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      USER_GRPC_URL: 0.0.0.0:50052
+      DATABASE_URL: ${USER_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/user_service?schema=public}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      user-service-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          wget -qO- http://127.0.0.1:3002/health >/dev/null || exit 1
+          node -e "require('net').createConnection({port:50052,host:'127.0.0.1'}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - axulith
+
+  commerce-service:
+    build:
+      context: ./commerce-service
+      dockerfile: Dockerfile
+      target: runner
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ./commerce-service/.env.docker
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      COMMERCE_GRPC_URL: 0.0.0.0:50053
+      DATABASE_URL: ${COMMERCE_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/commerce_service?schema=public}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      commerce-service-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          wget -qO- http://127.0.0.1:3003/health >/dev/null || exit 1
+          node -e "require('net').createConnection({port:50053,host:'127.0.0.1'}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - axulith
+
+  order-service:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+      target: runner
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ./order-service/.env.docker
+    environment:
+      NODE_ENV: production
+      PORT: 3004
+      ORDER_GRPC_URL: 0.0.0.0:50054
+      DATABASE_URL: ${ORDER_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/order_service?schema=public}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      order-service-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          wget -qO- http://127.0.0.1:3004/health >/dev/null || exit 1
+          node -e "require('net').createConnection({port:50054,host:'127.0.0.1'}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - axulith
+
+  payment-service:
+    build:
+      context: ./payment-service
+      dockerfile: Dockerfile
+      target: runner
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ./payment-service/.env.docker
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      PAYMENT_GRPC_URL: 0.0.0.0:50055
+      DATABASE_URL: ${PAYMENT_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/payment_service?schema=public}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      payment-service-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          wget -qO- http://127.0.0.1:3005/health >/dev/null || exit 1
+          node -e "require('net').createConnection({port:50055,host:'127.0.0.1'}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - axulith
+
+  # One-shot: corre antes de los servicios que usan Prisma (idempotente con `migrate deploy`).
+  user-service-migrate:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+      target: migrate
+    restart: "no"
+    env_file:
+      - ./user-service/.env.docker
+    environment:
+      DATABASE_URL: ${USER_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/user_service?schema=public}
+    command: ["pnpm", "run", "prisma:migrate:deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - axulith
+
+  auth-service-migrate:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+      target: migrate
+    restart: "no"
+    env_file:
+      - ./auth-service/.env.docker
+    environment:
+      DATABASE_URL: ${AUTH_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/auth_service?schema=public}
+    command: ["pnpm", "run", "prisma:migrate:deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - axulith
+
+  commerce-service-migrate:
+    build:
+      context: ./commerce-service
+      dockerfile: Dockerfile
+      target: migrate
+    restart: "no"
+    env_file:
+      - ./commerce-service/.env.docker
+    environment:
+      DATABASE_URL: ${COMMERCE_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/commerce_service?schema=public}
+    command: ["pnpm", "run", "prisma:migrate:deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - axulith
+
+  order-service-migrate:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+      target: migrate
+    restart: "no"
+    env_file:
+      - ./order-service/.env.docker
+    environment:
+      DATABASE_URL: ${ORDER_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/order_service?schema=public}
+    command: ["pnpm", "run", "prisma:migrate:deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - axulith
+
+  payment-service-migrate:
+    build:
+      context: ./payment-service
+      dockerfile: Dockerfile
+      target: migrate
+    restart: "no"
+    env_file:
+      - ./payment-service/.env.docker
+    environment:
+      DATABASE_URL: ${PAYMENT_SERVICE_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/payment_service?schema=public}
+    command: ["pnpm", "run", "prisma:migrate:deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - axulith
+
+networks:
+  axulith:
+    driver: bridge
+  shared-app-network:
+    external: true
+    name: shared-app-network
+
+volumes:
+  redis_data:
+  postgres_data:
+  nats_data:

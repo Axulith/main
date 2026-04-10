@@ -1,0 +1,17 @@
+{
+  "scripts": {
+    "build:dev": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build",
+    "build:prod": "docker compose up --build",
+    "build:migration": "docker compose --profile tools up user-service-migrate",
+
+    "subs:status": "bash ./scripts/submodules-status.sh",
+    "subs:pull": "bash ./scripts/submodules-pull.sh",
+    "subs:push": "bash ./scripts/submodules-push.sh",
+    "subs:sync": "bash ./scripts/sync-parent.sh",
+
+    "subs:update": "pnpm run subs:status && pnpm run subs:pull && pnpm run subs:status",
+    "subs:publish": "pnpm run subs:status && pnpm run subs:push && pnpm run subs:sync",
+
+    "subs:update:sync": "pnpm run subs:update && pnpm run subs:sync"
+  }
+}

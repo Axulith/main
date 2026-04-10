@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/coverage
+**/.git
+**/.pnpm-store
+**/.pnpm
+**/.DS_Store
+**/.cursor
+**/.vscode
+**/.idea
+**/*.log
+**/.env
+**/.env.*
